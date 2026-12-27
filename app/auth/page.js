@@ -1,7 +1,23 @@
 'use client'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { supabase } from '../../lib/supabase'
+
+// Supabase allows one confirmation email per address every 60 seconds.
+const RESEND_COOLDOWN = 60
+
+function friendlyError(error) {
+  switch (error.code) {
+    case 'email_not_confirmed':
+      return "Your email isn't confirmed yet. Use the link we sent you, or resend it below."
+    case 'over_email_send_rate_limit':
+      return "We can't send another email right now. Please wait a while and try again."
+    case 'email_address_not_authorized':
+      return "We couldn't send an email to that address. Please try again later."
+    default:
+      return error.message
+  }
+}
 
 export default function Auth() {
   const router = useRouter()
@@ -11,37 +27,72 @@ export default function Auth() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
+  const [pendingEmail, setPendingEmail] = useState('') // address awaiting confirmation
+  const [resending, setResending] = useState(false)
+  const [cooldown, setCooldown] = useState(0)
+
+  useEffect(() => {
+    if (cooldown <= 0) return
+    const timer = setTimeout(() => setCooldown(c => c - 1), 1000)
+    return () => clearTimeout(timer)
+  }, [cooldown])
 
   function switchMode(next) {
     setMode(next)
     setError('')
     setMessage('')
+    setPendingEmail('')
   }
 
   async function handleSubmit() {
     setLoading(true)
     setError('')
     setMessage('')
+    setPendingEmail('')
 
     if (mode === 'login') {
       const { error } = await supabase.auth.signInWithPassword({ email, password })
-      if (error) setError(error.message)
-      else router.push('/dashboard')
+      if (error) {
+        setError(friendlyError(error))
+        if (error.code === 'email_not_confirmed') setPendingEmail(email)
+      } else router.push('/dashboard')
 
     } else if (mode === 'signup') {
-      const { error } = await supabase.auth.signUp({ email, password })
-      if (error) setError(error.message)
-      else setMessage('Check your email to confirm your account, then log in.')
+      const { data, error } = await supabase.auth.signUp({ email, password })
+      if (error) setError(friendlyError(error))
+      // For an address that already has a confirmed account, Supabase reports
+      // success with no identities and sends no email.
+      else if (data.user?.identities?.length === 0) {
+        switchMode('login')
+        setError('You already have an account with this email. Sign in, or reset your password.')
+      } else {
+        setMessage(`We sent a confirmation link to ${email}. If you don't see it, check your spam folder.`)
+        setPendingEmail(email)
+        setCooldown(RESEND_COOLDOWN)
+      }
 
     } else if (mode === 'forgot') {
       const { error } = await supabase.auth.resetPasswordForEmail(email, {
         redirectTo: `${window.location.origin}/auth/reset`,
       })
-      if (error) setError(error.message)
+      if (error) setError(friendlyError(error))
       else setMessage("Password reset link sent — check your inbox. You can close this page.")
     }
 
     setLoading(false)
+  }
+
+  async function handleResend() {
+    setResending(true)
+    setError('')
+    setMessage('')
+    const { error } = await supabase.auth.resend({ type: 'signup', email: pendingEmail })
+    if (error) setError(friendlyError(error))
+    else {
+      setMessage(`We sent a new confirmation link to ${pendingEmail}. If you don't see it, check your spam folder.`)
+      setCooldown(RESEND_COOLDOWN)
+    }
+    setResending(false)
   }
 
   const heading = {
@@ -88,6 +139,12 @@ export default function Auth() {
 
         {error   && <div className="error">{error}</div>}
         {message && <div className="success">{message}</div>}
+
+        {pendingEmail && (
+          <button className="btn-secondary" onClick={handleResend} disabled={resending || cooldown > 0} style={{ marginBottom: '24px', padding: '12px 24px', fontSize: '14px' }}>
+            {resending ? 'Sending…' : cooldown > 0 ? `Resend email in ${cooldown}s` : 'Resend confirmation email'}
+          </button>
+        )}
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', marginBottom: '24px' }}>
 
