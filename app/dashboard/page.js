@@ -890,10 +890,12 @@ export default function Dashboard() {
   async function sendEmail() {
     if (!user) return
     setEmailSending(true); setEmailMsg('')
-    const allPerks = cards.flatMap(c => c.perks || [])
     try {
-      const res = await fetch('/api/email', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: user.email, perks: allPerks }) })
+      const { data: { session } } = await supabase.auth.getSession()
+      if (!session) throw new Error('No session')
+      const res = await fetch('/api/email', { method: 'POST', headers: { 'Authorization': `Bearer ${session.access_token}` } })
       const data = await res.json()
+      if (!res.ok) throw new Error(data.error)
       setEmailMsg(data.message === 'Email sent' ? 'Email sent! Check your inbox.' : 'No expiring perks to report right now.')
     } catch (e) { setEmailMsg('Failed to send email.') }
     setEmailSending(false)
