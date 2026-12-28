@@ -1,3 +1,4 @@
+import { createClient } from '@supabase/supabase-js'
 import { Resend } from 'resend'
 import { daysUntilReset, isResetDue } from '../../../lib/cardPerks'
 import { rateLimit } from '../../../lib/rateLimit'
@@ -8,7 +9,33 @@ export async function POST(request) {
   // 10 emails per IP per hour
   const { limited, headers } = rateLimit(request, { limit: 10, windowMs: 60 * 60_000 })
   if (limited) return Response.json({ error: 'Too many requests.' }, { status: 429, headers })
-  const { email, perks } = await request.json()
+
+  const authHeader = request.headers.get('authorization')
+  const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : null
+  if (!token) return Response.json({ error: 'Unauthorized' }, { status: 401 })
+  if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    return Response.json({ error: 'SUPABASE_SERVICE_ROLE_KEY not set' }, { status: 500 })
+  }
+
+  const supabaseAdmin = createClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL,
+    process.env.SUPABASE_SERVICE_ROLE_KEY
+  )
+
+  // The recipient and the content both come from the signed-in user's account.
+  // Never take either from the request: that would let anyone send mail as Clavis.
+  const { data: { user }, error: authErr } = await supabaseAdmin.auth.getUser(token)
+  if (authErr || !user?.email) return Response.json({ error: 'Unauthorized' }, { status: 401 })
+
+  const { data: cards, error: cardsErr } = await supabaseAdmin
+    .from('cards')
+    .select('*, perks(*)')
+    .eq('user_id', user.id)
+  if (cardsErr) {
+    console.error('perk email: loading cards failed:', cardsErr.message)
+    return Response.json({ error: 'Could not load your cards.' }, { status: 500 })
+  }
+  const perks = cards.flatMap(c => c.perks || [])
 
   const expiringSoon = perks.filter(p => {
     if (!p.resets_at) return false
@@ -39,9 +66,9 @@ export async function POST(request) {
     </tr>`
   }).join('')
 
-  await resend.emails.send({
+  const { error: sendError } = await resend.emails.send({
     from: 'Clavis <alerts@claviscard.com>',
-    to: email,
+    to: user.email,
     subject: 'Your Clavis perk summary',
     html: `
       <div style="max-width:520px;margin:0 auto;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;padding:2rem 1rem">
@@ -61,6 +88,11 @@ export async function POST(request) {
       </div>
     `
   })
+
+  if (sendError) {
+    console.error('perk email: send failed:', sendError.message)
+    return Response.json({ error: 'Could not send the email.' }, { status: 502 })
+  }
 
   return Response.json({ message: 'Email sent' })
 }
