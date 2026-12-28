@@ -3,19 +3,20 @@ import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { supabase } from '../../lib/supabase'
 
-// Supabase allows one confirmation email per address every 60 seconds.
-const RESEND_COOLDOWN = 60
+const RESEND_COOLDOWN = 60 // seconds between confirmation emails
 
-function friendlyError(error) {
-  switch (error.code) {
-    case 'email_not_confirmed':
-      return "Your email isn't confirmed yet. Use the link we sent you, or resend it below."
-    case 'over_email_send_rate_limit':
-      return "We can't send another email right now. Please wait a while and try again."
-    case 'email_address_not_authorized':
-      return "We couldn't send an email to that address. Please try again later."
-    default:
-      return error.message
+// Sends a signup confirmation or password reset email. Returns { code, message } on failure.
+async function sendAuthEmail(payload) {
+  try {
+    const res = await fetch('/api/auth/email', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    if (res.ok) return null
+    return await res.json()
+  } catch {
+    return { code: 'network', message: "We couldn't send the email. Check your connection and try again." }
   }
 }
 
@@ -53,18 +54,16 @@ export default function Auth() {
     if (mode === 'login') {
       const { error } = await supabase.auth.signInWithPassword({ email, password })
       if (error) {
-        setError(friendlyError(error))
-        if (error.code === 'email_not_confirmed') setPendingEmail(email)
+        const unconfirmed = error.code === 'email_not_confirmed'
+        setError(unconfirmed ? "Your email isn't confirmed yet. Use the link we sent you, or resend it below." : error.message)
+        if (unconfirmed) setPendingEmail(email)
       } else router.push('/dashboard')
 
     } else if (mode === 'signup') {
-      const { data, error } = await supabase.auth.signUp({ email, password })
-      if (error) setError(friendlyError(error))
-      // For an address that already has a confirmed account, Supabase reports
-      // success with no identities and sends no email.
-      else if (data.user?.identities?.length === 0) {
-        switchMode('login')
-        setError('You already have an account with this email. Sign in, or reset your password.')
+      const error = await sendAuthEmail({ type: 'signup', email, password })
+      if (error) {
+        if (error.code === 'email_exists') switchMode('login')
+        setError(error.message)
       } else {
         setMessage(`We sent a confirmation link to ${email}. If you don't see it, check your spam folder.`)
         setPendingEmail(email)
@@ -72,11 +71,9 @@ export default function Auth() {
       }
 
     } else if (mode === 'forgot') {
-      const { error } = await supabase.auth.resetPasswordForEmail(email, {
-        redirectTo: `${window.location.origin}/auth/reset`,
-      })
-      if (error) setError(friendlyError(error))
-      else setMessage("Password reset link sent — check your inbox. You can close this page.")
+      const error = await sendAuthEmail({ type: 'recovery', email })
+      if (error) setError(error.message)
+      else setMessage("If that email has an account, we've sent a reset link. Check your inbox and spam folder.")
     }
 
     setLoading(false)
@@ -86,9 +83,11 @@ export default function Auth() {
     setResending(true)
     setError('')
     setMessage('')
-    const { error } = await supabase.auth.resend({ type: 'signup', email: pendingEmail })
-    if (error) setError(friendlyError(error))
-    else {
+    const error = await sendAuthEmail({ type: 'signup', email: pendingEmail, password })
+    if (error) {
+      if (error.code === 'email_exists') setPendingEmail('') // confirmed in the meantime
+      setError(error.message)
+    } else {
       setMessage(`We sent a new confirmation link to ${pendingEmail}. If you don't see it, check your spam folder.`)
       setCooldown(RESEND_COOLDOWN)
     }

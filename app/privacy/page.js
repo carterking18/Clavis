@@ -45,7 +45,7 @@ export default function Privacy() {
       <LegalP>We share data with the following service providers solely to operate the Service:</LegalP>
       <LegalList items={[
         <>Supabase — authentication and database storage. Supabase&#x2019;s privacy policy is available at supabase.com/privacy.</>,
-        <>Resend — delivery of optional weekly email summaries. Resend&#x2019;s privacy policy is available at resend.com/privacy.</>,
+        <>Resend — delivery of account emails (confirmation and password reset) and optional weekly email summaries. Resend&#x2019;s privacy policy is available at resend.com/privacy.</>,
         <>Vercel — web application hosting. Vercel may collect standard server log data as described above. Vercel&#x2019;s privacy policy is available at vercel.com/legal/privacy-policy.</>,
       ]} />
       <LegalP>We do not share personal information with any other third parties except as required by law.</LegalP>

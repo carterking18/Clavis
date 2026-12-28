@@ -1,5 +1,5 @@
 'use client'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import { supabase } from '../../../lib/supabase'
 
@@ -10,11 +10,20 @@ export default function ResetPassword() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [ready, setReady] = useState(false)
+  const started = useRef(false) // links are single-use, so verify only once
 
   useEffect(() => {
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
       if (event === 'PASSWORD_RECOVERY') setReady(true)
     })
+    const token_hash = new URLSearchParams(window.location.search).get('token_hash')
+    if (token_hash && !started.current) {
+      started.current = true
+      supabase.auth.verifyOtp({ token_hash, type: 'recovery' }).then(({ error }) => {
+        if (error) setError('This reset link has expired or already been used. Request a new one from the sign-in page.')
+        else setReady(true)
+      })
+    }
     return () => subscription.unsubscribe()
   }, [])
 
@@ -58,7 +67,7 @@ export default function ResetPassword() {
             Set a new <span style={{ background: 'var(--gold-gradient)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent', backgroundClip: 'text' }}>password.</span>
           </h1>
           <p style={{ fontSize: '14px', color: 'var(--ink-2)', lineHeight: '1.5' }}>
-            {ready ? 'Choose a new password for your account.' : 'Verifying your reset link…'}
+            {ready ? 'Choose a new password for your account.' : error ? '' : 'Verifying your reset link…'}
           </p>
         </div>
 
@@ -66,7 +75,7 @@ export default function ResetPassword() {
 
         {!ready ? (
           <div style={{ textAlign: 'center', color: 'var(--muted)', fontSize: '14px', padding: '2rem 0' }}>
-            Waiting for confirmation…
+            {error ? <a href="/auth" style={{ color: 'var(--ink-2)' }}>Back to sign in</a> : 'Waiting for confirmation…'}
           </div>
         ) : (
           <>
